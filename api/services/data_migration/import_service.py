@@ -18,6 +18,7 @@ import yaml
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, sessionmaker
 
+from configs import dify_config
 from core.entities.mcp_provider import IdentityMode, MCPAuthentication, MCPConfiguration
 from core.tools.entities.tool_entities import ApiProviderSchemaType, WorkflowToolParameterConfiguration
 from extensions.ext_database import db
@@ -146,8 +147,25 @@ class MigrationImportService:
 
     target_resolver: ImportTargetResolver
 
-    def __init__(self, *, target_resolver: ImportTargetResolver | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        target_resolver: ImportTargetResolver | None = None,
+        session_factory: sessionmaker[Session] | None = None,
+    ) -> None:
+        """Initialize the import service with optional injected collaborators.
+
+        Preconditions:
+            When provided, ``target_resolver`` is an :class:`ImportTargetResolver`
+            and ``session_factory`` produces SQLAlchemy sessions bound to the target DB.
+
+        Postconditions:
+            ``self.target_resolver`` holds the supplied resolver or a default
+            ``ImportTargetResolver()``; any ``session_factory`` override is stored
+            without performing I/O.
+        """
         self.target_resolver = target_resolver or ImportTargetResolver()
+        self._session_factory = session_factory
 
     def import_package(self, request: ImportRequest, *, session: Session) -> ImportResult:
         target = self.target_resolver.resolve(request, session=session)
@@ -322,13 +340,16 @@ class MigrationImportService:
         options: ImportOptions,
         session: Session,
     ) -> str:
-        import_service = AppDslService(cast(Session, session))
+        import_service = AppDslService(session)
         if existing_app is not None:
+            existing_app_id = existing_app.id
+            if dify_config.RBAC_ENABLED:
+                session.commit()
             import_result = import_service.import_app(
                 account=account,
                 import_mode="yaml-content",
                 yaml_content=dsl_content,
-                app_id=existing_app.id,
+                app_id=existing_app_id,
             )
         else:
             import_app_id = app_id if self._should_preserve_source_app_id(options) else None
@@ -498,6 +519,7 @@ class MigrationImportService:
                     custom_disclaimer=self._optional_string(tool_data.get("custom_disclaimer")) or "",
                     labels=labels,
                     icon=icon,
+                    session_factory=self._session_factory,
                 )
                 status = "updated"
             else:
@@ -512,6 +534,7 @@ class MigrationImportService:
                     custom_disclaimer=self._optional_string(tool_data.get("custom_disclaimer")) or "",
                     labels=labels,
                     icon=icon,
+                    session_factory=self._session_factory,
                 )
                 status = "created"
             target_provider = self._find_api_tool_provider(target.tenant_id, provider_name, session=session)
@@ -703,16 +726,17 @@ class MigrationImportService:
             raise MigrationDataError(f"Referenced workflow app was not found in target tenant: {app_id}")
         if app.workflow_id:
             return
-        workflow_service = WorkflowService()
-        with sessionmaker(db.engine).begin() as session:
-            app_in_session = session.get(App, app_id)
-            account_in_session = session.get(Account, account.id)
+        publish_session_factory = self._session_factory or sessionmaker(db.engine)
+        workflow_service = WorkflowService(self._session_factory)
+        with publish_session_factory.begin() as publish_session:
+            app_in_session = publish_session.get(App, app_id)
+            account_in_session = publish_session.get(Account, account.id)
             if app_in_session is None:
                 raise MigrationDataError(f"Referenced workflow app was not found in target tenant: {app_id}")
             if account_in_session is None:
                 raise MigrationDataError(f"Operator account not found: {account.id}")
             workflow = workflow_service.publish_workflow(
-                session=session,
+                session=publish_session,
                 app_model=app_in_session,
                 account=account_in_session,
                 marked_name="Migration import",
@@ -756,7 +780,7 @@ class MigrationImportService:
                 report_items.append(ResourceReportItem(ResourceType.MCP_TOOL, existing.id, name, "skipped"))
                 continue
 
-            service = MCPToolManageService(session=cast(Session, session))
+            service = MCPToolManageService(session=session)
             configuration = MCPConfiguration.model_validate(mcp_data.get("configuration") or {})
             authentication = (
                 MCPAuthentication.model_validate(mcp_data["authentication"]) if mcp_data.get("authentication") else None

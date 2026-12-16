@@ -1,52 +1,61 @@
 'use client'
+import type { IndexingEstimateResponse } from '@dify/contracts/api/console/datasets/types.gen'
+import type { PipelineDocument } from '@dify/contracts/api/console/rag/types.gen'
 import type { Datasource } from '@/app/components/rag-pipeline/components/panel/test-run/types'
 import type { DataSourceNodeType } from '@/app/components/workflow/nodes/data-source/types'
 import type { Node } from '@/app/components/workflow/types'
-import type { FileIndexingEstimateResponse } from '@/models/datasets'
-import type { InitialDocumentDetail } from '@/models/pipeline'
-import { useQuery } from '@tanstack/react-query'
-import { useBoolean } from 'ahooks'
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import Loading from '@/app/components/base/loading'
+import { LoadingPlaceholder } from '@/app/components/base/loading-placeholder'
 import { PlanUpgradeModal } from '@/app/components/billing/plan-upgrade-modal'
-import { userProfileIdAtom } from '@/context/account-state'
+import { getVectorSpaceQuota, isQuotaReached } from '@/app/components/billing/quota'
+import { selectPublishedPipelineNodes } from '@/app/components/rag-pipeline/utils/query-select'
 import { useDatasetDetailContextWithSelector } from '@/context/dataset-detail'
 import {
   workspacePermissionKeysAtom,
   workspacePermissionKeysLoadingAtom,
 } from '@/context/permission-state'
-import { useProviderContextSelector } from '@/context/provider-context'
+import { userProfileQueryOptions } from '@/features/account-profile/client'
+import { deploymentEditionAtom } from '@/features/system-features/state'
 import { DatasourceType } from '@/models/pipeline'
 import { useRouter } from '@/next/navigation'
-import { consoleQuery } from '@/service/client'
-import { useFileUploadConfig } from '@/service/use-common'
-import { usePublishedPipelineInfo } from '@/service/use-pipeline'
+import { consoleQuery } from '@/service/console'
 import { getDatasetACLCapabilities } from '@/utils/permission'
 import { useDataSourceStore } from './data-source/store'
 import DataSourceProvider from './data-source/store/provider'
+import { useAddDocumentsSteps } from './hooks/use-add-documents-steps'
+import { useDatasourceActions } from './hooks/use-datasource-actions'
 import {
-  useAddDocumentsSteps,
-  useDatasourceActions,
-  useDatasourceUIState,
   useLocalFile,
   useOnlineDocument,
   useOnlineDrive,
   useWebsiteCrawl,
-} from './hooks'
+} from './hooks/use-datasource-store'
+import { useDatasourceUIState } from './hooks/use-datasource-ui-state'
 import LeftHeader from './left-header'
-import { StepOneContent, StepThreeContent, StepTwoContent } from './steps'
 import { StepOnePreview, StepTwoPreview } from './steps/preview-panel'
+import StepOneContent from './steps/step-one-content'
+import StepThreeContent from './steps/step-three-content'
+import StepTwoContent from './steps/step-two-content'
 
 const CreateFormPipeline = () => {
-  const { t } = useTranslation()
+  const { t } = useTranslation(['billing', 'datasetPipeline'])
   const router = useRouter()
-  const plan = useProviderContextSelector((state) => state.plan)
-  const enableBilling = useProviderContextSelector((state) => state.enableBilling)
+  const deploymentEdition = useAtomValue(deploymentEditionAtom)
+  const { data: plan } = useQuery(
+    consoleQuery.features.get.queryOptions({
+      enabled: deploymentEdition === 'CLOUD',
+      select: (data) => data.billing.subscription.plan,
+    }),
+  )
   const dataset = useDatasetDetailContextWithSelector((s) => s.dataset)
-  const pipelineId = dataset?.pipeline_id
-  const currentUserId = useAtomValue(userProfileIdAtom)
+  const pipelineId = dataset?.pipeline_id ?? undefined
+  const { data: currentUserId } = useSuspenseQuery({
+    ...userProfileQueryOptions(),
+    select: (data) => data.profile.id,
+  })
   const isLoadingWorkspacePermissionKeys = useAtomValue(workspacePermissionKeysLoadingAtom)
   const workspacePermissionKeys = useAtomValue(workspacePermissionKeysAtom)
   const dataSourceStore = useDataSourceStore()
@@ -60,24 +69,29 @@ const CreateFormPipeline = () => {
 
   // Core state
   const [datasource, setDatasource] = useState<Datasource>()
-  const [estimateData, setEstimateData] = useState<FileIndexingEstimateResponse | undefined>(
-    undefined,
-  )
+  const [estimateData, setEstimateData] = useState<IndexingEstimateResponse | undefined>(undefined)
   const [batchId, setBatchId] = useState('')
-  const [documents, setDocuments] = useState<InitialDocumentDetail[]>([])
+  const [documents, setDocuments] = useState<PipelineDocument[]>([])
 
   // Data fetching
-  const { data: pipelineInfo, isFetching: isFetchingPipelineInfo } = usePublishedPipelineInfo(
-    pipelineId || '',
+  const { data: pipelineNodes, isLoading: isLoadingPipelineInfo } = useQuery(
+    consoleQuery.rag.pipelines.byPipelineId.workflows.publish.get.queryOptions({
+      input: { params: { pipeline_id: pipelineId || '' } },
+      enabled: !!pipelineId,
+      select: selectPublishedPipelineNodes,
+    }),
   )
-  const { data: fileUploadConfigResponse } = useFileUploadConfig()
+  const { data: fileUploadConfigResponse } = useQuery(consoleQuery.files.upload.get.queryOptions())
 
   const fileUploadConfig = useMemo(
-    () =>
-      fileUploadConfigResponse ?? {
-        file_size_limit: 15,
-        batch_count_limit: 5,
-      },
+    () => ({
+      ...fileUploadConfigResponse,
+      file_size_limit:
+        fileUploadConfigResponse?.knowledge_file_size_limit ??
+        fileUploadConfigResponse?.file_size_limit ??
+        15,
+      batch_count_limit: fileUploadConfigResponse?.batch_count_limit ?? 5,
+    }),
     [fileUploadConfigResponse],
   )
 
@@ -113,18 +127,25 @@ const CreateFormPipeline = () => {
 
   // Computed values
   const shouldCheckVectorSpace =
-    enableBilling &&
-    (allFileLoaded ||
-      onlineDocuments.length > 0 ||
-      websitePages.length > 0 ||
-      selectedFileIds.length > 0)
-  const { data: vectorSpace, isFetching: isFetchingVectorSpacePlan } = useQuery(
+    allFileLoaded ||
+    onlineDocuments.length > 0 ||
+    websitePages.length > 0 ||
+    selectedFileIds.length > 0
+  const {
+    data: vectorSpace,
+    isFetching: isFetchingVectorSpacePlan,
+    refetch: refetchVectorSpace,
+  } = useQuery(
     consoleQuery.features.vectorSpace.get.queryOptions({ enabled: shouldCheckVectorSpace }),
   )
   const isCheckingVectorSpace = shouldCheckVectorSpace && !vectorSpace && isFetchingVectorSpacePlan
+  const isVectorSpaceUnavailable =
+    shouldCheckVectorSpace && plan === 'sandbox' && !!vectorSpace?.usage_unknown
   const isVectorSpaceFull =
-    !!vectorSpace && vectorSpace.limit > 0 && vectorSpace.size >= vectorSpace.limit
-  const supportBatchUpload = !enableBilling || plan.type !== 'sandbox'
+    !!vectorSpace && !vectorSpace.usage_unknown && isQuotaReached(getVectorSpaceQuota(vectorSpace))
+  const isPlanUnavailable = deploymentEdition === 'CLOUD' && plan === undefined
+  const supportBatchUpload =
+    deploymentEdition !== 'CLOUD' || plan === 'professional' || plan === 'team'
 
   // UI state
   const {
@@ -144,20 +165,17 @@ const CreateFormPipeline = () => {
     selectedFileIdsLength: selectedFileIds.length,
     onlineDriveFileList,
     isVectorSpaceFull,
-    isCheckingVectorSpace,
-    enableBilling,
+    isCheckingVectorSpace: isCheckingVectorSpace || isVectorSpaceUnavailable,
     currentWorkspacePagesLength: currentWorkspace?.pages.length ?? 0,
     fileUploadConfig,
   })
 
   // Plan upgrade modal
-  const [
-    isShowPlanUpgradeModal,
-    { setTrue: showPlanUpgradeModal, setFalse: hidePlanUpgradeModal },
-  ] = useBoolean(false)
+  const [isShowPlanUpgradeModal, setIsShowPlanUpgradeModal] = useState(false)
 
   // Next step with batch upload check
   const handleNextStep = useCallback(() => {
+    if (isPlanUnavailable) return
     if (!supportBatchUpload) {
       const multipleCheckMap: Record<string, number> = {
         [DatasourceType.localFile]: localFileList.length,
@@ -167,7 +185,7 @@ const CreateFormPipeline = () => {
       }
       const count = datasourceType ? multipleCheckMap[datasourceType] : 0
       if (count! > 1) {
-        showPlanUpgradeModal()
+        setIsShowPlanUpgradeModal(true)
         return
       }
     }
@@ -178,7 +196,7 @@ const CreateFormPipeline = () => {
     localFileList.length,
     onlineDocuments.length,
     selectedFileIds.length,
-    showPlanUpgradeModal,
+    isPlanUnavailable,
     supportBatchUpload,
     websitePages.length,
   ])
@@ -207,7 +225,7 @@ const CreateFormPipeline = () => {
     setEstimateData,
     setBatchId,
     setDocuments,
-    handleNextStep,
+    handleNextStep: doHandleNextStep,
     PagesMapAndSelectedPagesId,
     currentWorkspacePages: currentWorkspace?.pages,
     clearOnlineDocumentData,
@@ -222,12 +240,14 @@ const CreateFormPipeline = () => {
       router.replace(`/datasets/${dataset.id}/documents`)
   }, [dataset, router, shouldRedirectToDocuments])
 
-  if (isFetchingPipelineInfo) return <Loading type="app" />
+  // Only the first load: a background refetch must not unmount the form and its edits.
+  if (isLoadingPipelineInfo) return <LoadingPlaceholder className="h-full" />
 
-  if (isLoadingWorkspacePermissionKeys || shouldRedirectToDocuments) return <Loading type="app" />
+  if (isLoadingWorkspacePermissionKeys || shouldRedirectToDocuments)
+    return <LoadingPlaceholder className="h-full" />
 
   return (
-    <div className="relative flex h-[calc(100vh-56px)] w-full min-w-[1024px] overflow-x-auto rounded-t-2xl border-t border-effects-highlight bg-background-default-subtle">
+    <div className="relative flex h-[calc(100vh-56px)] w-full min-w-5xl overflow-x-auto rounded-t-2xl border-t border-effects-highlight bg-background-default-subtle">
       <div className="h-full min-w-0 flex-1">
         <div className="flex h-full flex-col px-14">
           <LeftHeader
@@ -240,18 +260,21 @@ const CreateFormPipeline = () => {
               <StepOneContent
                 datasource={datasource}
                 datasourceType={datasourceType}
-                pipelineNodes={(pipelineInfo?.graph.nodes || []) as Node<DataSourceNodeType>[]}
+                pipelineNodes={(pipelineNodes || []) as Node<DataSourceNodeType>[]}
                 supportBatchUpload={supportBatchUpload}
-                localFileListLength={localFileList.length}
+                showBatchUploadUpgrade={deploymentEdition === 'CLOUD' && plan === 'sandbox'}
                 isShowVectorSpaceFull={isShowVectorSpaceFull}
+                isShowVectorSpaceUnavailable={isVectorSpaceUnavailable}
+                isRetryingVectorSpace={isFetchingVectorSpacePlan}
                 showSelect={showSelect}
                 totalOptions={totalOptions}
                 selectedOptions={selectedOptions}
                 tip={tip}
-                nextBtnDisabled={nextBtnDisabled}
+                nextBtnDisabled={isPlanUnavailable || nextBtnDisabled}
                 onSelectDataSource={handleSwitchDataSource}
                 onCredentialChange={handleCredentialChange}
                 onSelectAll={handleSelectAll}
+                onRetryVectorSpace={() => void refetchVectorSpace()}
                 onNextStep={handleNextStep}
               />
             )}
@@ -305,9 +328,9 @@ const CreateFormPipeline = () => {
       {isShowPlanUpgradeModal && (
         <PlanUpgradeModal
           show
-          onClose={hidePlanUpgradeModal}
-          title={t(($) => $['upgrade.uploadMultiplePages.title'], { ns: 'billing' })!}
-          description={t(($) => $['upgrade.uploadMultiplePages.description'], { ns: 'billing' })!}
+          onClose={() => setIsShowPlanUpgradeModal(false)}
+          title={t(($) => $['upgrade.uploadMultiplePages.title'], { ns: 'billing' })}
+          description={t(($) => $['upgrade.uploadMultiplePages.description'], { ns: 'billing' })}
         />
       )}
     </div>

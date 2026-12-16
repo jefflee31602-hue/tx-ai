@@ -1,6 +1,12 @@
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { selectAtom } from 'jotai/utils'
 import { useCallback, useMemo } from 'react'
+import { workspacePermissionKeysAtom } from '@/context/permission-state'
+import { hasPermission } from '@/utils/permission'
+
+export const canConfigureModelsAtom = atom((get) =>
+  hasPermission(get(workspacePermissionKeysAtom), 'plugin.model_config'),
+)
 
 const expandedAtom = atom<Record<string, boolean>>({})
 
@@ -24,9 +30,4 @@ export function useExpandModelProviderList() {
     (providerName: string) => set((prev) => ({ ...prev, [providerName]: true })),
     [set],
   )
-}
-
-export function useResetModelProviderListExpanded() {
-  const set = useSetAtom(expandedAtom)
-  return useCallback(() => set({}), [set])
 }

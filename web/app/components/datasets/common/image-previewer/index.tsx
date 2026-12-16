@@ -1,10 +1,11 @@
-import { Button } from '@langgenius/dify-ui/button'
-import { Dialog, DialogContent } from '@langgenius/dify-ui/dialog'
+import type { HotkeyRegistrationHandle } from '@tanstack/react-hotkeys'
+import { Dialog, DialogBackdrop, DialogPopup, DialogPortal } from '@langgenius/dify-ui/dialog'
+import { IconButton } from '@langgenius/dify-ui/icon-button'
 import { Kbd } from '@langgenius/dify-ui/kbd'
-import { RiArrowLeftLine, RiArrowRightLine, RiCloseLine, RiRefreshLine } from '@remixicon/react'
-import { formatForDisplay, useHotkey } from '@tanstack/react-hotkeys'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import Loading from '@/app/components/base/loading'
+import { getHotkeyManager, useFormatForDisplay } from '@tanstack/react-hotkeys'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { LoadingPlaceholder } from '@/app/components/base/loading-placeholder'
 import { formatFileSize } from '@/utils/format'
 
 type CachedImage = {
@@ -23,12 +24,20 @@ export type ImageInfo = {
 }
 
 type ImagePreviewerProps = {
+  open?: boolean
   images: ImageInfo[]
   initialIndex?: number
   onClose: () => void
 }
 
-const ImagePreviewer = ({ images, initialIndex = 0, onClose }: ImagePreviewerProps) => {
+const isSameImageList = (nextImages: ImageInfo[], prevImages: ImageInfo[]) =>
+  nextImages.length === prevImages.length &&
+  nextImages.every((image, index) => image.url === prevImages[index]?.url)
+
+function ImagePreviewerContent({ images, initialIndex = 0, onClose }: ImagePreviewerProps) {
+  const formatForDisplay = useFormatForDisplay()
+  const previewRef = useRef<HTMLDivElement>(null)
+  const { t } = useTranslation(['common', 'workflow'])
   const [currentIndex, setCurrentIndex] = useState(initialIndex)
   const [cachedImages, setCachedImages] = useState<Record<string, CachedImage>>(() => {
     return images.reduce(
@@ -51,6 +60,7 @@ const ImagePreviewer = ({ images, initialIndex = 0, onClose }: ImagePreviewerPro
     if (imageCache.has(url)) return
 
     try {
+      // oxlint-disable-next-line no-restricted-globals -- Fetch preview image URL bytes into a Blob URL to measure natural image dimensions.
       const res = await fetch(url)
       if (!res.ok) throw new Error(`Failed to load: ${url}`)
       const blob = await res.blob()
@@ -109,7 +119,7 @@ const ImagePreviewer = ({ images, initialIndex = 0, onClose }: ImagePreviewerPro
         imageCache.delete(key)
       })
     }
-  }, [])
+  }, [fetchImage, images])
 
   const currentImage = useMemo(() => {
     return images[currentIndex]
@@ -141,44 +151,75 @@ const ImagePreviewer = ({ images, initialIndex = 0, onClose }: ImagePreviewerPro
     [fetchImage],
   )
 
-  useHotkey('ArrowLeft', prevImage)
-  useHotkey('ArrowRight', nextImage)
+  const previousHotkeyRef = useRef<HotkeyRegistrationHandle | null>(null)
+  const nextHotkeyRef = useRef<HotkeyRegistrationHandle | null>(null)
+  const handlePrevious = useEffectEvent(prevImage)
+  const handleNext = useEffectEvent(nextImage)
+
+  useEffect(() => {
+    const target = previewRef.current
+    if (!target) return
+    // React hotkeys run at document, beyond DialogPopup's arrow propagation boundary.
+    const manager = getHotkeyManager()
+    const previousHotkey = manager.register('ArrowLeft', () => handlePrevious(), {
+      target,
+      enabled: false,
+      requireReset: true,
+    })
+    const nextHotkey = manager.register('ArrowRight', () => handleNext(), {
+      target,
+      enabled: false,
+      requireReset: true,
+    })
+    previousHotkeyRef.current = previousHotkey
+    nextHotkeyRef.current = nextHotkey
+    return () => {
+      previousHotkey.unregister()
+      nextHotkey.unregister()
+      previousHotkeyRef.current = null
+      nextHotkeyRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    previousHotkeyRef.current?.setOptions({ enabled: currentIndex > 0 })
+    nextHotkeyRef.current?.setOptions({ enabled: currentIndex < images.length - 1 })
+  }, [currentIndex, images.length])
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-      disablePointerDismissal
-    >
-      <DialogContent
-        className="image-previewer inset-0! top-0! left-0! flex h-dvh! max-h-none! w-screen! max-w-none! translate-x-0! translate-y-0! items-center justify-center overflow-hidden! rounded-none! border-none! bg-background-overlay-fullscreen p-5! pb-4! shadow-none! backdrop-blur-[6px]"
-        backdropClassName="bg-transparent!"
+    <>
+      <DialogBackdrop className="bg-transparent!" />
+      <DialogPopup
+        ref={previewRef}
+        aria-label={currentImage!.name.trim() || t(($) => $['common.preview'], { ns: 'workflow' })}
+        className="image-previewer fixed inset-0 flex h-dvh w-screen items-center justify-center overflow-hidden bg-background-overlay-fullscreen p-5 pb-4 backdrop-blur-[6px]"
       >
-        <div className="absolute top-6 right-6 z-10 flex cursor-pointer flex-col items-center gap-y-1">
-          <Button
+        <div className="absolute inset-e-6 top-6 z-10 flex cursor-pointer flex-col items-center gap-y-1">
+          <IconButton
             variant="tertiary"
+            size="xl"
+            aria-label={t(($) => $['operation.close'], { ns: 'common' })}
             onClick={onClose}
-            className="size-9 rounded-[10px] p-0"
-            size="large"
           >
-            <RiCloseLine className="size-5" />
-          </Button>
+            <span aria-hidden className="i-ri-close-line size-5" />
+          </IconButton>
           <Kbd>{formatForDisplay('Escape')}</Kbd>
         </div>
-        {cachedImages[currentImage!.url]!.status === 'loading' && <Loading type="app" />}
+        {cachedImages[currentImage!.url]!.status === 'loading' && (
+          <LoadingPlaceholder className="h-full" />
+        )}
         {cachedImages[currentImage!.url]!.status === 'error' && (
           <div className="flex max-w-sm flex-col items-center gap-y-2 system-sm-regular text-text-tertiary">
             <span>{`Failed to load image: ${currentImage!.url}. Please try again.`}</span>
-            <Button
+            <IconButton
               variant="secondary"
+              size="xl"
+              aria-label={t(($) => $['operation.retry'], { ns: 'common' })}
               onClick={() => retryImage(currentImage!)}
-              className="size-9 rounded-full p-0"
-              size="large"
+              className="rounded-full"
             >
-              <RiRefreshLine className="size-5" />
-            </Button>
+              <span aria-hidden className="i-ri-refresh-line size-5" />
+            </IconButton>
           </div>
         )}
         {cachedImages[currentImage!.url]!.status === 'loaded' && (
@@ -197,25 +238,66 @@ const ImagePreviewer = ({ images, initialIndex = 0, onClose }: ImagePreviewerPro
             </div>
           </div>
         )}
-        <Button
+        <IconButton
           variant="secondary"
+          size="xl"
+          aria-label={t(($) => $['pagination.previous'], { ns: 'common' })}
           onClick={prevImage}
-          className="absolute top-1/2 left-8 z-10 size-9 -translate-y-1/2 rounded-full p-0"
+          className="absolute inset-s-8 top-1/2 z-10 -translate-y-1/2 rounded-full"
           disabled={currentIndex === 0}
-          size="large"
         >
-          <RiArrowLeftLine className="size-5" />
-        </Button>
-        <Button
+          <span aria-hidden className="i-ri-arrow-left-line size-5" />
+        </IconButton>
+        <IconButton
           variant="secondary"
+          size="xl"
+          aria-label={t(($) => $['pagination.next'], { ns: 'common' })}
           onClick={nextImage}
-          className="absolute top-1/2 right-8 z-10 size-9 -translate-y-1/2 rounded-full p-0"
+          className="absolute inset-e-8 top-1/2 z-10 -translate-y-1/2 rounded-full"
           disabled={currentIndex === images.length - 1}
-          size="large"
         >
-          <RiArrowRightLine className="size-5" />
-        </Button>
-      </DialogContent>
+          <span aria-hidden className="i-ri-arrow-right-line size-5" />
+        </IconButton>
+      </DialogPopup>
+    </>
+  )
+}
+
+function ImagePreviewer({ open = true, images, initialIndex = 0, onClose }: ImagePreviewerProps) {
+  const [retained, setRetained] = useState<{ images: ImageInfo[]; initialIndex: number }>(() =>
+    images.length > 0 ? { images, initialIndex } : { images: [], initialIndex: 0 },
+  )
+  if (
+    open &&
+    images.length > 0 &&
+    (!isSameImageList(images, retained.images) || initialIndex !== retained.initialIndex)
+  ) {
+    setRetained({ images, initialIndex })
+  }
+
+  const activeImages = images.length > 0 ? images : retained.images
+  const activeInitialIndex = images.length > 0 ? initialIndex : retained.initialIndex
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) setRetained({ images: [], initialIndex: 0 })
+      }}
+      disablePointerDismissal
+    >
+      <DialogPortal>
+        {activeImages.length > 0 && (
+          <ImagePreviewerContent
+            images={activeImages}
+            initialIndex={activeInitialIndex}
+            onClose={onClose}
+          />
+        )}
+      </DialogPortal>
     </Dialog>
   )
 }

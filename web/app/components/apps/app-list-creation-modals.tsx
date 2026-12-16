@@ -1,94 +1,78 @@
 'use client'
 
-import type { AppListCategory } from './app-type-filter-shared'
-import dynamic from '@/next/dynamic'
+import type { DialogProps } from '@langgenius/dify-ui/dialog'
+import type { AppType } from './app-type'
+import dynamic from 'next/dynamic'
+import { useDifyBuilderAvailability } from '@/features/dify-builder/use-enabled'
 
-const CreateFromDSLModal = dynamic(() => import('@/app/components/app/create-from-dsl-modal'), {
+const BlankAppDialog = dynamic(() => import('@/features/app-creation/blank-dialog'), {
   ssr: false,
 })
 const CreateAppModal = dynamic(() => import('@/app/components/app/create-app-modal'), {
   ssr: false,
 })
-const CreateAppTemplateDialog = dynamic(() => import('@/app/components/app/create-app-dialog'), {
+const CreateFromDSLDialog = dynamic(() => import('@/features/app-creation/dsl-dialog'), {
+  ssr: false,
+})
+const CreateAppTemplateDialog = dynamic(() => import('@/features/app-creation/template-dialog'), {
   ssr: false,
 })
 
+export type AppListCreationDialog =
+  | { type: 'blank' }
+  | { type: 'template' }
+  | { type: 'dsl'; droppedFile?: File }
+  | null
+
 export function AppListCreationModals({
   canCreateApp,
-  category,
-  droppedDSLFile,
-  showCreateFromDSLModal,
-  showNewAppModal,
-  showNewAppTemplateDialog,
-  onPlanInfoChanged,
-  onRefetch,
-  onSetDroppedDSLFile,
-  onSetShowCreateFromDSLModal,
-  onSetShowNewAppModal,
-  onSetShowNewAppTemplateDialog,
+  defaultMode,
+  dialog,
+  onOpenChange,
+  onOpenBlank,
+  onOpenTemplate,
 }: {
   canCreateApp: boolean
-  category: AppListCategory
-  droppedDSLFile?: File
-  showCreateFromDSLModal: boolean
-  showNewAppModal: boolean
-  showNewAppTemplateDialog: boolean
-  onPlanInfoChanged: () => void
-  onRefetch: () => void
-  onSetDroppedDSLFile: (file?: File) => void
-  onSetShowCreateFromDSLModal: (show: boolean) => void
-  onSetShowNewAppModal: (show: boolean) => void
-  onSetShowNewAppTemplateDialog: (show: boolean) => void
+  defaultMode: AppType
+  dialog: AppListCreationDialog
+  onOpenChange: DialogProps['onOpenChange']
+  onOpenBlank: () => void
+  onOpenTemplate: () => void
 }) {
+  const { enabled: isBuilderEnabled, isPending: isBuilderFeaturePending } =
+    useDifyBuilderAvailability()
   if (!canCreateApp) return null
 
   return (
     <>
-      {showCreateFromDSLModal && (
-        <CreateFromDSLModal
-          show={showCreateFromDSLModal}
-          onClose={() => {
-            onSetShowCreateFromDSLModal(false)
-            onSetDroppedDSLFile(undefined)
-          }}
-          onSuccess={() => {
-            onSetShowCreateFromDSLModal(false)
-            onSetDroppedDSLFile(undefined)
-            onPlanInfoChanged()
-            onRefetch()
-          }}
-          droppedFile={droppedDSLFile}
+      {isBuilderEnabled ? (
+        <BlankAppDialog
+          open={dialog?.type === 'blank'}
+          defaultMode={defaultMode}
+          onOpenChange={onOpenChange}
+          onCreateTemplate={onOpenTemplate}
         />
+      ) : (
+        !isBuilderFeaturePending && (
+          <CreateAppModal
+            open={dialog?.type === 'blank'}
+            defaultAppMode={defaultMode}
+            onOpenChange={onOpenChange}
+            onCreateFromTemplate={onOpenTemplate}
+          />
+        )
       )}
-      {showNewAppModal && (
-        <CreateAppModal
-          show={showNewAppModal}
-          onClose={() => onSetShowNewAppModal(false)}
-          onSuccess={() => {
-            onPlanInfoChanged()
-            onRefetch()
-          }}
-          onCreateFromTemplate={() => {
-            onSetShowNewAppTemplateDialog(true)
-            onSetShowNewAppModal(false)
-          }}
-          defaultAppMode={category !== 'all' ? category : undefined}
-        />
-      )}
-      {showNewAppTemplateDialog && (
-        <CreateAppTemplateDialog
-          show={showNewAppTemplateDialog}
-          onClose={() => onSetShowNewAppTemplateDialog(false)}
-          onSuccess={() => {
-            onPlanInfoChanged()
-            onRefetch()
-          }}
-          onCreateFromBlank={() => {
-            onSetShowNewAppModal(true)
-            onSetShowNewAppTemplateDialog(false)
-          }}
-        />
-      )}
+      <CreateFromDSLDialog
+        open={dialog?.type === 'dsl'}
+        listMode="all"
+        onOpenChange={onOpenChange}
+        droppedFile={dialog?.type === 'dsl' ? dialog.droppedFile : undefined}
+      />
+      <CreateAppTemplateDialog
+        open={dialog?.type === 'template'}
+        onOpenChange={onOpenChange}
+        onCreateFromBlank={isBuilderEnabled ? undefined : onOpenBlank}
+      />
     </>
   )
 }

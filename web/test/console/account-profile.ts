@@ -4,13 +4,13 @@ import type { RenderOptions } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import type { UserProfileWithMeta } from '@/features/account-profile/client'
 import { render } from '@testing-library/react'
-import { createQueryClientWrapper } from '@/test/console/query-client'
 import { createTestQueryClient } from '@/test/query-client'
+import { consoleQueryKey } from './operation-hooks'
+import { createQueryClientWrapper } from './query-client'
 
-const accountProfileQueryKey = [
-  ['console', 'account', 'profile', 'get'],
-  { type: 'query' },
-] as const
+type AccountProfileMeta = UserProfileWithMeta['meta']
+
+const accountProfileQueryKey = consoleQueryKey('account.profile.get')
 
 const createAccountProfileFixture = (
   overrides: Partial<GetAccountProfileResponse> = {},
@@ -27,19 +27,22 @@ const createAccountProfileFixture = (
 
 const createMockUserProfileResponse = (
   profile: Partial<GetAccountProfileResponse> = {},
+  meta: Partial<AccountProfileMeta> = {},
 ): UserProfileWithMeta => ({
   profile: createAccountProfileFixture(profile),
   meta: {
     currentVersion: null,
     currentEnv: null,
+    ...meta,
   },
 })
 
 export const seedAccountProfileQuery = (
   queryClient: QueryClient,
   profile: Partial<GetAccountProfileResponse> = {},
+  meta: Partial<AccountProfileMeta> = {},
 ) => {
-  const data = createMockUserProfileResponse(profile)
+  const data = createMockUserProfileResponse(profile, meta)
   queryClient.setQueryData(accountProfileQueryKey, data)
   return data
 }
@@ -47,27 +50,32 @@ export const seedAccountProfileQuery = (
 export const ensureAccountProfileQuery = (
   queryClient: QueryClient,
   profile: Partial<GetAccountProfileResponse> = {},
+  meta: Partial<AccountProfileMeta> = {},
 ) => {
+  // oxlint-disable-next-line dify/no-query-data-type-parameters -- consoleQueryKey builds an untagged key so partial console mocks cannot supply a DataTag
   const existingProfile = queryClient.getQueryData<UserProfileWithMeta>(accountProfileQueryKey)
-  if (existingProfile === undefined) return seedAccountProfileQuery(queryClient, profile)
+  if (existingProfile === undefined) return seedAccountProfileQuery(queryClient, profile, meta)
 
   return existingProfile
 }
 
 export const createAccountProfileQueryClient = (
   profile: Partial<GetAccountProfileResponse> = {},
+  meta: Partial<AccountProfileMeta> = {},
+  options?: Parameters<typeof createTestQueryClient>[1],
 ) => {
-  const queryClient = createTestQueryClient()
+  const queryClient = createTestQueryClient(undefined, options)
 
-  seedAccountProfileQuery(queryClient, profile)
+  seedAccountProfileQuery(queryClient, profile, meta)
 
   return queryClient
 }
 
 export const createAccountProfileQueryWrapper = (
   profile: Partial<GetAccountProfileResponse> = {},
+  meta: Partial<AccountProfileMeta> = {},
 ) => {
-  const queryClient = createAccountProfileQueryClient(profile)
+  const queryClient = createAccountProfileQueryClient(profile, meta)
   return createQueryClientWrapper(queryClient)
 }
 
@@ -75,11 +83,12 @@ export const renderWithAccountProfile = (
   ui: ReactElement,
   options: Omit<RenderOptions, 'wrapper'> & {
     accountProfile?: Partial<GetAccountProfileResponse>
+    accountProfileMeta?: Partial<AccountProfileMeta>
   } = {},
 ) => {
-  const { accountProfile, ...renderOptions } = options
+  const { accountProfile, accountProfileMeta, ...renderOptions } = options
   return render(ui, {
     ...renderOptions,
-    wrapper: createAccountProfileQueryWrapper(accountProfile),
+    wrapper: createAccountProfileQueryWrapper(accountProfile, accountProfileMeta),
   })
 }

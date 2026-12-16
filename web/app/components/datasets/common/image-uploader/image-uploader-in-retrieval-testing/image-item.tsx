@@ -1,11 +1,9 @@
 import type { FileEntity } from '../types'
-import { Button } from '@langgenius/dify-ui/button'
+import { IconButton } from '@langgenius/dify-ui/icon-button'
 import { ProgressCircle } from '@langgenius/dify-ui/progress'
-import { RiCloseLine } from '@remixicon/react'
 import { memo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import FileImageRender from '@/app/components/base/file-uploader/file-image-render'
-import { ReplayLine } from '@/app/components/base/icons/src/vender/other'
 import { fileIsUploaded } from '../utils'
 
 type ImageItemProps = {
@@ -16,11 +14,14 @@ type ImageItemProps = {
   onPreview?: (fileId: string) => void
 }
 const ImageItem = ({ file, showDeleteAction, onRemove, onReUpload, onPreview }: ImageItemProps) => {
-  const { t } = useTranslation()
-  const { id, progress, base64Url, sourceUrl } = file
+  const { t } = useTranslation(['common', 'custom'])
+  const { id, name, progress, base64Url, sourceUrl } = file
+  const viewLabel = name
+    ? `${t(($) => $['operation.view'], { ns: 'common' })} ${name}`
+    : t(($) => $['operation.view'], { ns: 'common' })
 
   const handlePreview = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
+    (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation()
       e.preventDefault()
       onPreview?.(id)
@@ -38,7 +39,7 @@ const ImageItem = ({ file, showDeleteAction, onRemove, onReUpload, onPreview }: 
   )
 
   const handleReUpload = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
+    (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation()
       e.preventDefault()
       onReUpload?.(id)
@@ -47,18 +48,31 @@ const ImageItem = ({ file, showDeleteAction, onRemove, onReUpload, onPreview }: 
   )
 
   return (
-    <div className="group/file-image relative cursor-pointer" onClick={handlePreview}>
+    <div className="group/file-image relative">
+      <button
+        type="button"
+        aria-label={viewLabel}
+        className="block border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-state-accent-solid focus-visible:outline-solid"
+        onClick={handlePreview}
+      >
+        <FileImageRender className="size-20 shadow-md" imageUrl={base64Url || sourceUrl || ''} />
+      </button>
       {showDeleteAction && (
-        <Button
-          className="absolute -top-1.5 -right-1.5 z-11 hidden size-5 rounded-full p-0 group-hover/file-image:flex"
+        <IconButton
+          aria-label={t(($) => $['operation.remove'], { ns: 'common' })}
+          variant="secondary"
+          size="sm"
+          className="pointer-events-none absolute -inset-e-1.5 -top-1.5 z-11 rounded-full opacity-0 group-focus-within/file-image:pointer-events-auto group-focus-within/file-image:opacity-100 group-hover/file-image:pointer-events-auto group-hover/file-image:opacity-100"
           onClick={handleRemove}
         >
-          <RiCloseLine className="size-4 text-components-button-secondary-text" />
-        </Button>
+          <span
+            aria-hidden
+            className="i-ri-close-line size-4 text-components-button-secondary-text"
+          />
+        </IconButton>
       )}
-      <FileImageRender className="size-20 shadow-md" imageUrl={base64Url || sourceUrl || ''} />
       {progress >= 0 && !fileIsUploaded(file) && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center border-2 border-effects-image-frame bg-background-overlay-alt">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center border-2 border-effects-image-frame bg-background-overlay-alt">
           <ProgressCircle
             value={progress}
             color="white"
@@ -67,12 +81,17 @@ const ImageItem = ({ file, showDeleteAction, onRemove, onReUpload, onPreview }: 
         </div>
       )}
       {progress === -1 && (
-        <div
-          className="absolute inset-0 z-10 flex items-center justify-center border-2 border-state-destructive-border bg-background-overlay-destructive"
+        <button
+          type="button"
+          aria-label={t(($) => $['operation.retry'], { ns: 'common' })}
+          className="absolute inset-0 z-10 flex items-center justify-center border-2 border-state-destructive-border bg-background-overlay-destructive outline-hidden focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-state-accent-solid focus-visible:outline-solid"
           onClick={handleReUpload}
         >
-          <ReplayLine className="size-5 text-text-primary-on-surface" />
-        </div>
+          <span
+            aria-hidden
+            className="i-custom-vender-other-replay-line size-5 text-text-primary-on-surface"
+          />
+        </button>
       )}
     </div>
   )

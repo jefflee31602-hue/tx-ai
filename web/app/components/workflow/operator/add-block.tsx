@@ -1,59 +1,60 @@
-import type { ReactElement } from 'react'
+import type { PopoverChangeEventDetails } from '@langgenius/dify-ui/popover'
 import type { BlockSelectorProps } from '@/app/components/workflow/block-selector'
 import type { Node, OnSelectBlock } from '@/app/components/workflow/types'
-import { Button } from '@langgenius/dify-ui/button'
-import { cn } from '@langgenius/dify-ui/cn'
+import { IconButton } from '@langgenius/dify-ui/icon-button'
+import { useAtomValue } from 'jotai'
 import { memo, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStoreApi } from 'reactflow'
 import BlockSelector from '@/app/components/workflow/block-selector'
-import { BlockEnum } from '@/app/components/workflow/types'
-import { FlowType } from '@/types/common'
 import {
-  useAvailableBlocks,
-  useIsChatMode,
-  useNodesMetaData,
-  useNodesReadOnly,
-  usePanelInteractions,
-} from '../hooks'
-import { useHooksStore } from '../hooks-store'
-import { useWorkflowStore } from '../store'
+  editorResourceKindAtom,
+  isChatflowAtom,
+} from '@/app/components/workflow/editor-resource/state'
+import { BlockEnum } from '@/app/components/workflow/types'
+import { useAvailableBlocks } from '../hooks/use-available-blocks'
+import { useNodesMetaData } from '../hooks/use-nodes-meta-data'
+import { usePanelInteractions } from '../hooks/use-panel-interactions'
+import { useNodesReadOnly } from '../hooks/use-workflow'
+import { useWorkflowStore } from '../store/workflow'
 import {
   generateNewNode,
   getNodeCustomTypeByNodeDataType,
   getNodesWithSameDefaultDataType,
-} from '../utils'
+} from '../utils/node'
 
-type AddBlockProps = {
-  renderTrigger?: (open: boolean) => ReactElement
-  sideOffset?: BlockSelectorProps['sideOffset']
-  alignOffset?: BlockSelectorProps['alignOffset']
-  onClose?: () => void
-  isolateKeyboardEvents?: boolean
+type AddBlockProps = Pick<
+  BlockSelectorProps,
+  'triggerClassName' | 'sideOffset' | 'alignOffset' | 'isolateKeyboardEvents' | 'modal'
+> & {
+  renderTrigger?: BlockSelectorProps['trigger']
+  onClose?: (details?: PopoverChangeEventDetails) => void
 }
 const AddBlock = ({
   renderTrigger,
+  triggerClassName,
   sideOffset,
   alignOffset,
   onClose,
   isolateKeyboardEvents,
+  modal,
 }: AddBlockProps) => {
-  const { t } = useTranslation()
+  const { t } = useTranslation(['workflow'] as const)
   const store = useStoreApi()
   const workflowStore = useWorkflowStore()
-  const isChatMode = useIsChatMode()
+  const isChatflow = useAtomValue(isChatflowAtom)
   const { nodesReadOnly } = useNodesReadOnly()
   const { handlePaneContextmenuCancel } = usePanelInteractions()
   const [open, setOpen] = useState(false)
   const { availableNextBlocks } = useAvailableBlocks(BlockEnum.Start, false)
   const { nodesMap: nodesMetaDataMap } = useNodesMetaData()
-  const flowType = useHooksStore((s) => s.configsMap?.flowType)
-  const showStartTab = flowType !== FlowType.ragPipeline && !isChatMode
+  const resourceKind = useAtomValue(editorResourceKindAtom)
+  const showStartTab = resourceKind !== 'knowledge-pipeline' && !isChatflow
 
   const handleOpenChange = useCallback(
-    (open: boolean) => {
+    (open: boolean, details?: PopoverChangeEventDetails) => {
       setOpen(open)
-      if (!open) (onClose ?? handlePaneContextmenuCancel)()
+      if (!open) (onClose ?? handlePaneContextmenuCancel)(details)
     },
     [handlePaneContextmenuCancel, onClose],
   )
@@ -87,39 +88,36 @@ const AddBlock = ({
     [store, workflowStore, nodesMetaDataMap],
   )
 
-  const renderTriggerElement = useCallback(
-    (open: boolean) => {
-      return (
-        <Button
-          variant="ghost"
-          size="small"
-          disabled={nodesReadOnly}
-          focusableWhenDisabled
-          className={cn(
-            'size-8 p-0 text-text-tertiary hover:text-text-secondary',
-            nodesReadOnly && 'text-text-disabled hover:bg-transparent hover:text-text-disabled',
-            open && 'bg-state-accent-active text-text-accent',
-          )}
-        >
-          <span aria-hidden className="i-ri-add-circle-fill size-4" />
-        </Button>
-      )
-    },
-    [nodesReadOnly],
+  const renderTriggerElement = (
+    <IconButton
+      aria-label={t(($) => $['common.addBlock'], { ns: 'workflow' })}
+      size="lg"
+      disabled={nodesReadOnly}
+      focusableWhenDisabled
+      data-block-selector-open={open ? '' : undefined}
+      className="rounded-md data-block-selector-open:bg-state-accent-active data-block-selector-open:text-text-accent"
+    >
+      <span aria-hidden className="i-ri-add-circle-fill size-4" />
+    </IconButton>
   )
 
   return (
     <BlockSelector
       open={open}
+      modal={modal}
       onOpenChange={handleOpenChange}
       disabled={nodesReadOnly}
       onSelect={handleSelect}
-      placement="right-start"
+      align="start"
       sideOffset={sideOffset ?? 4}
       alignOffset={alignOffset ?? -8}
       trigger={renderTrigger || renderTriggerElement}
+      triggerClassName={triggerClassName}
       triggerAriaLabel={t(($) => $['common.addBlock'], { ns: 'workflow' })}
-      triggerTooltip={t(($) => $['common.addBlock'], { ns: 'workflow' })}
+      // A caller-provided trigger, such as a menu row, already shows its own label.
+      triggerTooltip={
+        renderTrigger ? undefined : t(($) => $['common.addBlock'], { ns: 'workflow' })
+      }
       popupClassName="min-w-[256px]!"
       availableBlocksTypes={availableNextBlocks}
       showStartTab={showStartTab}

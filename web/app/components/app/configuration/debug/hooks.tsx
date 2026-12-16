@@ -1,37 +1,35 @@
-import type { DebugWithSingleOrMultipleModelConfigs, ModelAndParameter } from './types'
+import type { ModelAndParameter } from './types'
 import type { ChatConfig, ChatItem } from '@/app/components/base/chat/types'
+import type { EventEmitterValue } from '@/context/event-emitter'
 import { cloneDeep } from 'es-toolkit/object'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { SupportUploadFileTypes } from '@/app/components/workflow/types'
 import { DEFAULT_CHAT_PROMPT_CONFIG, DEFAULT_COMPLETION_PROMPT_CONFIG } from '@/config'
 import { useDebugConfigurationContext } from '@/context/debug-configuration'
-import { useEventEmitterContextContext } from '@/context/event-emitter'
+import { EventEmitter, useEventEmitterContextContext } from '@/context/event-emitter'
 import { AgentStrategy } from '@/types/app'
 import { promptVariablesToUserInputsForm } from '@/utils/model-config'
+import { useDebugModelConfigsStorage } from './storage'
 import { ORCHESTRATE_CHANGED } from './types'
 
+const inactiveEventEmitter = new EventEmitter<EventEmitterValue>()
+
+export const useDebugEventSubscription = (onEvent: (event: EventEmitterValue) => void) => {
+  const { eventEmitter } = useEventEmitterContextContext()
+  const emitter = eventEmitter ?? inactiveEventEmitter
+  emitter.useSubscription(onEvent)
+}
+
 export const useDebugWithSingleOrMultipleModel = (appId: string) => {
-  const localeDebugWithSingleOrMultipleModelConfigs = localStorage.getItem(
-    'app-debug-with-single-or-multiple-models',
-  )
-
-  const debugWithSingleOrMultipleModelConfigs = useRef<DebugWithSingleOrMultipleModelConfigs>({})
-
-  if (localeDebugWithSingleOrMultipleModelConfigs) {
-    try {
-      debugWithSingleOrMultipleModelConfigs.current =
-        JSON.parse(localeDebugWithSingleOrMultipleModelConfigs) || {}
-    } catch (e) {
-      console.error(e)
-    }
-  }
+  const [debugWithSingleOrMultipleModelConfigs, setDebugWithSingleOrMultipleModelConfigs] =
+    useDebugModelConfigsStorage()
 
   const [debugWithMultipleModel, setDebugWithMultipleModel] = useState(
-    debugWithSingleOrMultipleModelConfigs.current[appId]?.multiple || false,
+    debugWithSingleOrMultipleModelConfigs[appId]?.multiple || false,
   )
 
   const [multipleModelConfigs, setMultipleModelConfigs] = useState(
-    debugWithSingleOrMultipleModelConfigs.current[appId]?.configs || [],
+    debugWithSingleOrMultipleModelConfigs[appId]?.configs || [],
   )
 
   const handleMultipleModelConfigsChange = useCallback(
@@ -40,15 +38,15 @@ export const useDebugWithSingleOrMultipleModel = (appId: string) => {
         multiple,
         configs: modelConfigs,
       }
-      debugWithSingleOrMultipleModelConfigs.current[appId] = value
-      localStorage.setItem(
-        'app-debug-with-single-or-multiple-models',
-        JSON.stringify(debugWithSingleOrMultipleModelConfigs.current),
-      )
+      const nextConfigs = {
+        ...debugWithSingleOrMultipleModelConfigs,
+        [appId]: value,
+      }
+      setDebugWithSingleOrMultipleModelConfigs(nextConfigs)
       setDebugWithMultipleModel(value.multiple)
       setMultipleModelConfigs(value.configs)
     },
-    [appId],
+    [appId, debugWithSingleOrMultipleModelConfigs, setDebugWithSingleOrMultipleModelConfigs],
   )
 
   return {
@@ -121,7 +119,6 @@ export const useConfigFromDebugContext = () => {
       number_limits: visionConfig.number_limits,
     },
     annotation_reply: annotationConfig,
-    system_parameters: modelConfig.system_parameters,
 
     supportAnnotation: true,
     appId,
@@ -137,16 +134,15 @@ export const useFormattingChangedDispatcher = () => {
   const dispatcher = useCallback(() => {
     eventEmitter?.emit({
       type: ORCHESTRATE_CHANGED,
-    } as any)
+    })
   }, [eventEmitter])
 
   return dispatcher
 }
 export const useFormattingChangedSubscription = (chatList: ChatItem[]) => {
   const { formattingChanged, setFormattingChanged } = useDebugConfigurationContext()
-  const { eventEmitter } = useEventEmitterContextContext()
-  eventEmitter?.useSubscription((v: any) => {
-    if (v.type === ORCHESTRATE_CHANGED) {
+  useDebugEventSubscription((v) => {
+    if (typeof v !== 'string' && v.type === ORCHESTRATE_CHANGED) {
       if (chatList.some((item) => item.isAnswer) && !formattingChanged) setFormattingChanged(true)
     }
   })

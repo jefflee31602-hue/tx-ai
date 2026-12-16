@@ -1,18 +1,14 @@
 import type { CustomActionsProps } from '@/app/components/base/form/components/form/actions'
-import * as React from 'react'
-import { useCallback } from 'react'
+import { memo, useCallback } from 'react'
 import { generateZodSchema } from '@/app/components/base/form/form-scenarios/base/utils'
-import {
-  useConfigurations,
-  useInitialData,
-} from '@/app/components/rag-pipeline/hooks/use-input-fields'
+import { useConfigurations, useInitialData } from '../../../../../hooks/use-input-fields'
 import Actions from './actions'
 import { useInputVariables } from './hooks'
 import Options from './options'
 
 type DocumentProcessingProps = {
   dataSourceNodeId: string
-  onProcess: (data: Record<string, any>) => void
+  onProcess: (data: Record<string, unknown>) => void
   onBack: () => void
 }
 
@@ -40,4 +36,4 @@ const DocumentProcessing = ({ dataSourceNodeId, onProcess, onBack }: DocumentPro
   )
 }
 
-export default React.memo(DocumentProcessing)
+export default memo(DocumentProcessing)

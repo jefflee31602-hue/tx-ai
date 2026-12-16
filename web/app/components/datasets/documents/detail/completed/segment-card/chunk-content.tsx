@@ -1,9 +1,8 @@
-import type { FC } from 'react'
-import type { SegmentListContextValue } from '..'
+import type { SegmentListContextValue } from '../segment-list-context'
 import { cn } from '@langgenius/dify-ui/cn'
-import * as React from 'react'
+import { memo } from 'react'
 import { Markdown } from '@/app/components/base/markdown'
-import { useSegmentListContext } from '..'
+import { useSegmentListContext } from '../segment-list-context'
 
 type ChunkContentProps = {
   detail: {
@@ -17,7 +16,7 @@ type ChunkContentProps = {
 
 const selectIsCollapsed = (s: SegmentListContextValue) => s.isCollapsed
 
-const ChunkContent: FC<ChunkContentProps> = ({ detail, isFullDocMode, className }) => {
+const ChunkContent = ({ detail, isFullDocMode, className }: ChunkContentProps) => {
   const { answer, content, sign_content } = detail
   const isCollapsed = useSegmentListContext(selectIsCollapsed)
 
@@ -25,9 +24,7 @@ const ChunkContent: FC<ChunkContentProps> = ({ detail, isFullDocMode, className 
     return (
       <div className={className}>
         <div className="flex gap-x-1">
-          <div className="w-4 shrink-0 text-[13px] leading-[20px] font-medium text-text-tertiary">
-            Q
-          </div>
+          <div className="w-4 shrink-0 text-[13px] leading-5 font-medium text-text-tertiary">Q</div>
           <Markdown
             className={cn(
               'body-md-regular text-text-secondary',
@@ -38,9 +35,7 @@ const ChunkContent: FC<ChunkContentProps> = ({ detail, isFullDocMode, className 
           />
         </div>
         <div className="flex gap-x-1">
-          <div className="w-4 shrink-0 text-[13px] leading-[20px] font-medium text-text-tertiary">
-            A
-          </div>
+          <div className="w-4 shrink-0 text-[13px] leading-5 font-medium text-text-tertiary">A</div>
           <Markdown
             className={cn(
               'body-md-regular text-text-secondary',
@@ -66,4 +61,4 @@ const ChunkContent: FC<ChunkContentProps> = ({ detail, isFullDocMode, className 
   )
 }
 
-export default React.memo(ChunkContent)
+export default memo(ChunkContent)

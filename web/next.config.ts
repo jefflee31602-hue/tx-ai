@@ -1,10 +1,11 @@
 import type { NextConfig } from '@/next'
-import createMDX from '@next/mdx'
-import { codeInspectorPlugin } from 'code-inspector-plugin'
 import { env } from './env'
 
+const openapiLoader = {
+  loader: '@dify/openapi-content-mapper/loader',
+}
+
 const isDev = process.env.NODE_ENV === 'development'
-const withMDX = createMDX()
 const allowedDevOrigins = process.env.NEXT_ALLOWED_DEV_ORIGINS?.split(',')
   .map((origin) => origin.trim())
   .filter(Boolean)
@@ -15,13 +16,20 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@t3-oss/env-core', '@t3-oss/env-nextjs', 'echarts', 'zrender'],
   serverExternalPackages: ['loro-crdt'],
   turbopack: {
-    rules: codeInspectorPlugin({
-      bundler: 'turbopack',
-    }),
+    rules: {
+      '*.openapi': { loaders: [openapiLoader], as: '*.js' },
+      '*.openapi-source': { loaders: [openapiLoader], as: '*.js' },
+      '*openapi-namespace.js': { loaders: [openapiLoader], as: '*.js' },
+    },
   },
-  productionBrowserSourceMaps: false, // enable browser source map generation during the production build
-  // Configure pageExtensions to include md and mdx
-  pageExtensions: ['ts', 'tsx', 'js', 'jsx', 'md', 'mdx'],
+  webpack(config) {
+    config.module.rules.push({
+      test: /(?:\.openapi|\.openapi-source|openapi-namespace\.js)$/,
+      type: 'javascript/auto',
+      use: [openapiLoader],
+    })
+    return config
+  },
   typescript: {
     // https://nextjs.org/docs/api-reference/next.config.js/ignoring-typescript-errors
     ignoreBuildErrors: true,
@@ -31,25 +39,15 @@ const nextConfig: NextConfig = {
       {
         source: '/explore/apps',
         destination: '/',
-        permanent: false,
+        permanent: true,
       },
     ]
   },
-  // Deny framing on device-flow routes — no trusted embedder exists.
-  async headers() {
-    const antiFrame = [
-      { key: 'X-Frame-Options', value: 'DENY' },
-      { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
-    ]
-    return [
-      { source: '/device', headers: antiFrame },
-      { source: '/device/:path*', headers: antiFrame },
-    ]
-  },
-  output: 'standalone',
+  // The Cloudflare Workers build (vinext POC) emits its own Worker bundle instead of a Node server.
+  output: process.env.VINEXT_PLATFORM === 'cloudflare' ? undefined : 'standalone',
   compiler: {
     removeConsole: isDev ? false : { exclude: ['warn', 'error'] },
   },
 }
 
-export default withMDX(nextConfig)
+export default nextConfig

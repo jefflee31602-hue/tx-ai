@@ -1,6 +1,5 @@
 'use client'
-import type { FC } from 'react'
-import type { ToolWithProvider } from '../../../workflow/types'
+import type { ToolWithProvider } from '@/app/components/workflow/types'
 import { cn } from '@langgenius/dify-ui/cn'
 import {
   Drawer,
@@ -10,29 +9,27 @@ import {
   DrawerPortal,
   DrawerViewport,
 } from '@langgenius/dify-ui/drawer'
-import * as React from 'react'
 import MCPDetailContent from './content'
 
-type Props = Readonly<{
+type Props = {
   detail?: ToolWithProvider
   onUpdate: () => void
+  onEdit: (providerID: string) => void
+  onDelete: (providerID: string) => void
   onHide: () => void
   isTriggerAuthorize: boolean
   onFirstCreate: () => void
-}>
+}
 
-const MCPDetailPanel: FC<Props> = ({
+const MCPDetailPanel = ({
   detail,
   onUpdate,
+  onEdit,
+  onDelete,
   onHide,
   isTriggerAuthorize,
   onFirstCreate,
-}) => {
-  const handleUpdate = (isDelete = false) => {
-    if (isDelete) onHide()
-    onUpdate()
-  }
-
+}: Props) => {
   if (!detail) return null
 
   return (
@@ -49,15 +46,17 @@ const MCPDetailPanel: FC<Props> = ({
         <DrawerViewport>
           <DrawerPopup
             className={cn(
-              'justify-start bg-components-panel-bg! p-0! shadow-xl data-[swipe-direction=right]:top-2 data-[swipe-direction=right]:right-2 data-[swipe-direction=right]:bottom-2 data-[swipe-direction=right]:h-[calc(100dvh-16px)] data-[swipe-direction=right]:w-[400px] data-[swipe-direction=right]:max-w-[calc(100vw-1rem)] data-[swipe-direction=right]:rounded-2xl data-[swipe-direction=right]:border-[0.5px] data-[swipe-direction=right]:border-components-panel-border',
+              'justify-start bg-components-panel-bg! p-0! shadow-xl data-[swipe-direction=right]:top-2 data-[swipe-direction=right]:right-2 data-[swipe-direction=right]:bottom-2 data-[swipe-direction=right]:h-[calc(100dvh-16px)] data-[swipe-direction=right]:w-100 data-[swipe-direction=right]:max-w-[calc(100vw-1rem)] data-[swipe-direction=right]:rounded-2xl',
             )}
           >
-            <DrawerContent className="flex min-h-0 flex-1 flex-col p-0 pb-0">
+            <DrawerContent>
               {detail && (
                 <MCPDetailContent
                   detail={detail}
                   onHide={onHide}
-                  onUpdate={handleUpdate}
+                  onUpdate={onUpdate}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
                   isTriggerAuthorize={isTriggerAuthorize}
                   onFirstCreate={onFirstCreate}
                 />

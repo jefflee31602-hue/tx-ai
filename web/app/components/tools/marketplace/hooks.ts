@@ -1,37 +1,61 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import type { PluginsSearchParams } from '@dify/contracts/marketplace'
+import { useQuery } from '@tanstack/react-query'
+import { useCallback, useEffect, useRef } from 'react'
 import { SCROLL_BOTTOM_THRESHOLD } from '@/app/components/plugins/marketplace/constants'
 import {
+  MARKETPLACE_PANEL_CACHE_OPTIONS,
   useMarketplaceCollectionsAndPlugins,
   useMarketplacePlugins,
-} from '@/app/components/plugins/marketplace/hooks'
+} from '@/app/components/plugins/marketplace/query'
 import { getMarketplaceListCondition } from '@/app/components/plugins/marketplace/utils'
 import { PluginCategoryEnum } from '@/app/components/plugins/types'
-import { useAllToolProviders } from '@/service/use-tools'
+import { consoleQuery } from '@/service/console'
 
-export const useMarketplace = (searchPluginText: string, filterPluginTags: string[]) => {
-  const { data: toolProvidersData, isSuccess } = useAllToolProviders()
-  const exclude = useMemo(() => {
-    if (isSuccess)
-      return toolProvidersData
-        ?.filter((toolProvider) => !!toolProvider.plugin_id)
-        .map((toolProvider) => toolProvider.plugin_id!)
-  }, [isSuccess, toolProvidersData])
-  const {
-    isLoading,
-    marketplaceCollections,
-    marketplaceCollectionPluginsMap,
-    queryMarketplaceCollectionsAndPlugins,
-  } = useMarketplaceCollectionsAndPlugins()
-  const {
-    plugins,
-    resetPlugins,
-    queryPlugins,
-    queryPluginsWithDebounced,
-    isLoading: isPluginsLoading,
-    fetchNextPage,
-    hasNextPage,
-    page: pluginsPage,
-  } = useMarketplacePlugins()
+export const useToolMarketplace = (
+  searchPluginText: string,
+  filterPluginTags: string[],
+  enabled = true,
+) => {
+  const { data: installedPluginIds, isSuccess } = useQuery(
+    consoleQuery.workspaces.current.plugin.installedIds.get.queryOptions({
+      input: { query: { category: 'tool' } },
+      enabled,
+    }),
+  )
+  const exclude = installedPluginIds?.plugin_ids
+  const isSearching = !!searchPluginText || filterPluginTags.length > 0
+  // Collections are the default view; a search or tag filter switches to the paged plugin search.
+  const collectionsQuery = useMarketplaceCollectionsAndPlugins(
+    {
+      category: PluginCategoryEnum.tool,
+      condition: getMarketplaceListCondition(PluginCategoryEnum.tool),
+      exclude,
+      type: 'plugin',
+    },
+    enabled && isSuccess && !isSearching,
+    MARKETPLACE_PANEL_CACHE_OPTIONS,
+  )
+  const pluginsSearchParams: PluginsSearchParams | undefined =
+    isSearching && isSuccess
+      ? {
+          category: PluginCategoryEnum.tool,
+          query: searchPluginText,
+          tags: filterPluginTags,
+          exclude,
+          type: 'plugin',
+        }
+      : undefined
+  const pluginsQuery = useMarketplacePlugins(pluginsSearchParams, {
+    enabled,
+    keepPreviousResults: false,
+    ...MARKETPLACE_PANEL_CACHE_OPTIONS,
+  })
+  const { fetchNextPage, hasNextPage } = pluginsQuery
+  // A failed search shows no results rather than the collections.
+  const plugins = pluginsSearchParams
+    ? (pluginsQuery.data?.pages.flatMap((page) => page.plugins) ??
+      (pluginsQuery.isError ? [] : undefined))
+    : undefined
   const searchPluginTextRef = useRef(searchPluginText)
   const filterPluginTagsRef = useRef(filterPluginTags)
 
@@ -39,46 +63,6 @@ export const useMarketplace = (searchPluginText: string, filterPluginTags: strin
     searchPluginTextRef.current = searchPluginText
     filterPluginTagsRef.current = filterPluginTags
   }, [searchPluginText, filterPluginTags])
-  useEffect(() => {
-    if ((searchPluginText || filterPluginTags.length) && isSuccess) {
-      if (searchPluginText) {
-        queryPluginsWithDebounced({
-          category: PluginCategoryEnum.tool,
-          query: searchPluginText,
-          tags: filterPluginTags,
-          exclude,
-          type: 'plugin',
-        })
-        return
-      }
-      queryPlugins({
-        category: PluginCategoryEnum.tool,
-        query: searchPluginText,
-        tags: filterPluginTags,
-        exclude,
-        type: 'plugin',
-      })
-    } else {
-      if (isSuccess) {
-        queryMarketplaceCollectionsAndPlugins({
-          category: PluginCategoryEnum.tool,
-          condition: getMarketplaceListCondition(PluginCategoryEnum.tool),
-          exclude,
-          type: 'plugin',
-        })
-        resetPlugins()
-      }
-    }
-  }, [
-    searchPluginText,
-    filterPluginTags,
-    queryPlugins,
-    queryMarketplaceCollectionsAndPlugins,
-    queryPluginsWithDebounced,
-    resetPlugins,
-    exclude,
-    isSuccess,
-  ])
 
   const handleScroll = useCallback(
     (e: Event) => {
@@ -87,18 +71,19 @@ export const useMarketplace = (searchPluginText: string, filterPluginTags: strin
       if (scrollTop + clientHeight >= scrollHeight - SCROLL_BOTTOM_THRESHOLD && scrollTop > 0) {
         const searchPluginText = searchPluginTextRef.current
         const filterPluginTags = filterPluginTagsRef.current
-        if (hasNextPage && (!!searchPluginText || !!filterPluginTags.length)) fetchNextPage()
+        if (enabled && hasNextPage && (!!searchPluginText || !!filterPluginTags.length))
+          void fetchNextPage()
       }
     },
-    [exclude, fetchNextPage, hasNextPage, plugins, queryPlugins],
+    [enabled, fetchNextPage, hasNextPage],
   )
 
   return {
-    isLoading: isLoading || isPluginsLoading,
-    marketplaceCollections,
-    marketplaceCollectionPluginsMap,
+    isLoading: enabled && (collectionsQuery.isLoading || pluginsQuery.isLoading),
+    marketplaceCollections: collectionsQuery.data?.marketplaceCollections,
+    marketplaceCollectionPluginsMap: collectionsQuery.data?.marketplaceCollectionPluginsMap,
     plugins,
     handleScroll,
-    page: Math.max(pluginsPage || 0, 1),
+    page: Math.max(pluginsQuery.data?.pages.length ?? 0, 1),
   }
 }

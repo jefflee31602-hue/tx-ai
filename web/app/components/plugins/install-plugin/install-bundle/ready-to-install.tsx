@@ -1,31 +1,32 @@
 'use client'
-import type { FC } from 'react'
 import type { Dependency, InstallStatus, Plugin, VersionProps } from '../../types'
-import * as React from 'react'
-import { useCallback, useState } from 'react'
+import type { InstallBundleCompleteCallback } from './index'
+import { memo, useCallback, useState } from 'react'
 import { InstallStep } from '../../types'
 import Install from './steps/install'
 import Installed from './steps/installed'
 
-type Props = Readonly<{
+type Props = {
   step: InstallStep
   onStepChange: (step: InstallStep) => void
   onStartToInstall: () => void
   setIsInstalling: (isInstalling: boolean) => void
   allPlugins: Dependency[]
   onClose: () => void
+  onInstallComplete?: InstallBundleCompleteCallback
   isFromMarketPlace?: boolean
-}>
+}
 
-const ReadyToInstall: FC<Props> = ({
+const ReadyToInstall = ({
   step,
   onStepChange,
   onStartToInstall,
   setIsInstalling,
   allPlugins,
   onClose,
+  onInstallComplete,
   isFromMarketPlace,
-}) => {
+}: Props) => {
   const [installedPlugins, setInstalledPlugins] = useState<Plugin[]>([])
   const [installStatus, setInstallStatus] = useState<InstallStatus[]>([])
   const [installedVersionInfo, setInstalledVersionInfo] = useState<VersionProps[]>([])
@@ -36,8 +37,9 @@ const ReadyToInstall: FC<Props> = ({
       setInstalledVersionInfo(versionInfo)
       onStepChange(InstallStep.installed)
       setIsInstalling(false)
+      onInstallComplete?.(plugins, installStatus, versionInfo)
     },
-    [onStepChange, setIsInstalling],
+    [onInstallComplete, onStepChange, setIsInstalling],
   )
   return (
     <>
@@ -61,4 +63,4 @@ const ReadyToInstall: FC<Props> = ({
     </>
   )
 }
-export default React.memo(ReadyToInstall)
+export default memo(ReadyToInstall)

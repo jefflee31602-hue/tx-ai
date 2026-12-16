@@ -1,32 +1,13 @@
 'use client'
 import type { Role, RoleCategory } from '@/models/access-control'
-import {
-  AlertDialog,
-  AlertDialogActions,
-  AlertDialogCancelButton,
-  AlertDialogConfirmButton,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-} from '@langgenius/dify-ui/alert-dialog'
-import { cn } from '@langgenius/dify-ui/cn'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@langgenius/dify-ui/dropdown-menu'
-import { toast } from '@langgenius/dify-ui/toast'
+import { IconButton } from '@langgenius/dify-ui/icon-button'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@langgenius/dify-ui/menu'
+import { useMutation } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import ActionButton from '@/app/components/base/action-button'
 import { workspacePermissionKeysAtom } from '@/context/permission-state'
-import {
-  useCopyWorkspaceRole,
-  useDeleteWorkspaceRole,
-} from '@/service/access-control/use-workspace-roles'
+import { consoleQuery } from '@/service/console'
 import { hasPermission } from '@/utils/permission'
 import { CopyMembersConfirmDialog } from './copy-members-confirm-dialog'
 
@@ -35,12 +16,11 @@ type RowMenuProps = {
   role: Role
   onView?: (role: Role) => void
   onEdit?: (role: Role) => void
+  onDelete: (role: Role) => void
 }
 
-const RowMenu = ({ roleCategory, role, onView, onEdit }: RowMenuProps) => {
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+const RowMenu = ({ roleCategory, role, onView, onEdit, onDelete }: RowMenuProps) => {
+  const { t } = useTranslation(['common', 'permission'])
   const [showCopyMembersConfirm, setShowCopyMembersConfirm] = useState(false)
 
   const workspacePermissionKeys = useAtomValue(workspacePermissionKeysAtom)
@@ -54,13 +34,14 @@ const RowMenu = ({ roleCategory, role, onView, onEdit }: RowMenuProps) => {
     onEdit?.(role)
   }, [canManageRoles, onEdit, role])
 
-  const { mutate: copyRole, isPending: isCopyingRole } = useCopyWorkspaceRole()
+  const { mutate: copyRole, isPending: isCopyingRole } = useMutation(
+    consoleQuery.workspaces.current.rbac.roles.byRoleId.copy.post.mutationOptions(),
+  )
 
   const openCopyMembersConfirm = useCallback(() => {
     if (!canManageRoles) return
 
     setShowCopyMembersConfirm(true)
-    setOpen(false)
   }, [canManageRoles])
 
   const handleDuplicate = useCallback(
@@ -68,40 +49,16 @@ const RowMenu = ({ roleCategory, role, onView, onEdit }: RowMenuProps) => {
       if (!canManageRoles) return
 
       copyRole(
-        {
-          roleId: role.id,
-          copy_member: copyMember,
-        },
+        { params: { role_id: role.id }, body: { copy_member: copyMember } },
         {
           onSuccess: () => {
-            toast.success(t(($) => $['role.duplicated'], { ns: 'permission' }))
             setShowCopyMembersConfirm(false)
           },
         },
       )
     },
-    [canManageRoles, copyRole, role.id, t],
+    [canManageRoles, copyRole, role.id],
   )
-
-  const { mutateAsync: deleteRole, isPending: isDeletingRole } = useDeleteWorkspaceRole()
-
-  const openDeleteConfirm = useCallback(() => {
-    if (!canManageRoles) return
-
-    setShowDeleteConfirm(true)
-    setOpen(false)
-  }, [canManageRoles])
-
-  const handleDelete = useCallback(() => {
-    if (!canManageRoles) return
-
-    deleteRole(role.id, {
-      onSuccess: () => {
-        toast.success(t(($) => $['role.deleted'], { ns: 'permission' }))
-        setShowDeleteConfirm(false)
-      },
-    })
-  }, [canManageRoles, deleteRole, role.id, t])
 
   const hasViewAction = roleCategory === 'global_system_default'
   const hasEditAction = roleCategory === 'global_custom'
@@ -109,89 +66,62 @@ const RowMenu = ({ roleCategory, role, onView, onEdit }: RowMenuProps) => {
 
   return (
     <>
-      <DropdownMenu open={open} onOpenChange={setOpen}>
-        <DropdownMenuTrigger
+      <Menu>
+        <MenuTrigger
           render={
-            <ActionButton
-              size="m"
-              className={cn('shrink-0', open && 'bg-state-base-hover')}
+            <IconButton
+              size="md"
+              className="shrink-0 data-popup-open:bg-state-base-hover"
               aria-label={t(($) => $['operation.moreActions'], { ns: 'common' })}
-            />
-          }
-        >
-          <span aria-hidden className="i-ri-more-fill h-4 w-4 text-text-tertiary" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent placement="bottom-end" sideOffset={4} popupClassName="min-w-[160px]">
-          {hasViewAction && (
-            <DropdownMenuItem
-              className="system-sm-semibold text-text-secondary"
-              onClick={handleView}
             >
+              <span aria-hidden className="i-ri-more-fill h-4 w-4 text-text-tertiary" />
+            </IconButton>
+          }
+        />
+        <MenuContent align="end" className="min-w-40">
+          {hasViewAction && (
+            <MenuItem className="system-sm-semibold text-text-secondary" onClick={handleView}>
               {t(($) => $['operation.view'], { ns: 'common' })}
-            </DropdownMenuItem>
+            </MenuItem>
           )}
           {hasEditAction && (
-            <DropdownMenuItem
+            <MenuItem
               disabled={!canManageRoles}
               className="system-sm-semibold text-text-secondary"
               onClick={handleEdit}
             >
               {t(($) => $['operation.edit'], { ns: 'common' })}
-            </DropdownMenuItem>
+            </MenuItem>
           )}
-          <DropdownMenuItem
+          <MenuItem
             disabled={!canManageRoles}
             className="system-sm-semibold text-text-secondary"
             onClick={openCopyMembersConfirm}
           >
             {t(($) => $['common.duplicateAction'], { ns: 'permission' })}
-          </DropdownMenuItem>
+          </MenuItem>
           {hasDeleteAction && (
             <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
+              <MenuSeparator />
+              <MenuItem
                 disabled={!canManageRoles}
                 variant="destructive"
                 className="system-sm-semibold"
-                onClick={openDeleteConfirm}
+                onClick={() => onDelete(role)}
               >
                 {t(($) => $['operation.delete'], { ns: 'common' })}
-              </DropdownMenuItem>
+              </MenuItem>
             </>
           )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <AlertDialog
-        open={showDeleteConfirm}
-        onOpenChange={(open) => !open && setShowDeleteConfirm(false)}
-      >
-        <AlertDialogContent backdropProps={{ forceRender: true }}>
-          <div className="flex flex-col gap-2 px-6 pt-6 pb-4">
-            <AlertDialogTitle className="w-full truncate title-2xl-semi-bold text-text-primary">
-              {t(($) => $['role.deleteTitle'], { ns: 'permission', name: role.name })}
-            </AlertDialogTitle>
-            <AlertDialogDescription className="w-full system-md-regular wrap-break-word whitespace-pre-wrap text-text-tertiary">
-              {t(($) => $['role.deleteDescription'], { ns: 'permission' })}
-            </AlertDialogDescription>
-          </div>
-          <AlertDialogActions>
-            <AlertDialogCancelButton>
-              {t(($) => $['operation.cancel'], { ns: 'common' })}
-            </AlertDialogCancelButton>
-            <AlertDialogConfirmButton disabled={isDeletingRole} onClick={handleDelete}>
-              {t(($) => $['operation.delete'], { ns: 'common' })}
-            </AlertDialogConfirmButton>
-          </AlertDialogActions>
-        </AlertDialogContent>
-      </AlertDialog>
-      {showCopyMembersConfirm && (
-        <CopyMembersConfirmDialog
-          role={role}
-          isCopyingRole={isCopyingRole}
-          onOpenChange={setShowCopyMembersConfirm}
-          onDuplicate={handleDuplicate}
-        />
-      )}
+        </MenuContent>
+      </Menu>
+      <CopyMembersConfirmDialog
+        open={showCopyMembersConfirm}
+        role={role}
+        isCopyingRole={isCopyingRole}
+        onOpenChange={setShowCopyMembersConfirm}
+        onDuplicate={handleDuplicate}
+      />
     </>
   )
 }
